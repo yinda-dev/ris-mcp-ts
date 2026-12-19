@@ -123,7 +123,13 @@ jobs:
 
           # Real merge (not a copy) so alfo-dev's history stays an ancestor and
           # the next sync is a small, clean merge.
-          git merge --no-commit --no-ff "refs/upstream/$TAG" || true
+          # -X no-renames: this repo's own workflow (sync-from-alfo.yml) started
+          # life as a copy of alfo-dev's sync-upstream.yml. With rename detection
+          # git treats it as a rename and applies alfo-dev's later edits of that
+          # file onto ours, leaving conflict markers in our workflow. Without it,
+          # alfo-dev's file is simply a delete-vs-modify case that the loop below
+          # resolves.
+          git merge --no-commit --no-ff -X no-renames "refs/upstream/$TAG" || true
 
           # Files alfo-dev owns AND this fork patches/removes: always take
           # alfo-dev's version, then re-patch. Deterministic and never leaves
@@ -138,11 +144,20 @@ jobs:
           done
 
           bash .github/fork-yinda/apply-ca-update.sh
+
+          # Check BEFORE staging: `git add` marks a conflicted file as resolved
+          # (conflict markers included), which would make this check pass blindly.
+          unresolved="$(git diff --name-only --diff-filter=U)"
+          if [ -n "$unresolved" ]; then
+            echo "::error::Unresolved merge conflicts outside the managed files:"
+            echo "$unresolved"
+            exit 1
+          fi
           git add -A
 
-          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
-            echo "::error::Unresolved merge conflicts outside the managed files:"
-            git diff --name-only --diff-filter=U
+          # Belt and braces: conflict markers must never reach a commit.
+          if git grep -nIE '^(<{7}|>{7}) ' -- . ; then
+            echo "::error::Conflict markers found in the merge result (see above)"
             exit 1
           fi
 
